@@ -222,24 +222,58 @@ function showControlBar(voiceType) {
   // 加入到頁面
   document.body.appendChild(controlBar);
 
-  // 將控制條定位在選取文字附近
-  positionControlBar();
+  // 等待下一個渲染幀，確保控制條已經渲染後再定位
+  requestAnimationFrame(() => {
+    positionControlBar();
+  });
 }
 
-// 定位控制條
+// 定位控制條（智慧定位，避免擋到選取文字）
 function positionControlBar() {
+  if (!controlBar) return;
+
   const selection = window.getSelection();
   if (!selection.rangeCount) return;
 
   const range = selection.getRangeAt(0);
   const rect = range.getBoundingClientRect();
 
-  // 定位在選取文字上方
-  const top = rect.top + window.scrollY - 50;
+  // 取得控制條的實際高度
+  const controlBarHeight = controlBar.offsetHeight || 50;
+  const margin = 10;
+
+  // 計算水平位置（置中）
   const left = rect.left + window.scrollX + (rect.width / 2);
 
-  controlBar.style.top = `${Math.max(top, 10)}px`;
+  // 計算垂直位置：**強制**顯示在選取文字下方
+  // 只有在下方完全沒空間時才顯示在上方
+  let top;
+  const spaceBelow = window.innerHeight - rect.bottom;
+  const spaceAbove = rect.top;
+
+  console.log('定位資訊:', {
+    spaceBelow,
+    spaceAbove,
+    controlBarHeight,
+    rectTop: rect.top,
+    rectBottom: rect.bottom
+  });
+
+  // 優先顯示在下方（除非下方完全放不下）
+  if (spaceBelow >= 60 || spaceBelow >= spaceAbove) {
+    // 下方有足夠空間，或下方空間比上方多，顯示在下方
+    top = rect.bottom + window.scrollY + margin;
+    console.log('→ 顯示在下方');
+  } else {
+    // 只有下方真的放不下時，才顯示在上方
+    top = rect.top + window.scrollY - controlBarHeight - margin;
+    console.log('→ 顯示在上方');
+  }
+
+  controlBar.style.top = `${top}px`;
   controlBar.style.left = `${left}px`;
+
+  console.log('最終位置:', { top, left });
 }
 
 // 切換暫停/繼續
