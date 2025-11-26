@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Text-to-Speech Selector 設定</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🔊 語音朗讀設定</h1>
+      <p class="subtitle">調整語音朗讀參數</p>
+    </header>
+
+    <main>
+      <!-- 語速設定 -->
+      <div class="setting-group">
+        <div class="setting-header">
+          <label for="rate">語速</label>
+          <span class="value-display" id="rate-value">1.0x</span>
+        </div>
+        <div class="slider-container">
+          <span class="slider-label">慢</span>
+          <input
+            type="range"
+            id="rate"
+            min="0.5"
+            max="2.0"
+            step="0.1"
+            value="1.0"
+            class="slider"
+          >
+          <span class="slider-label">快</span>
+        </div>
+      </div>
+
+      <!-- 音高設定 -->
+      <div class="setting-group">
+        <div class="setting-header">
+          <label for="pitch">音高</label>
+          <span class="value-display" id="pitch-value">1.0x</span>
+        </div>
+        <div class="slider-container">
+          <span class="slider-label">低</span>
+          <input
+            type="range"
+            id="pitch"
+            min="0.5"
+            max="2.0"
+            step="0.1"
+            value="1.0"
+            class="slider"
+          >
+          <span class="slider-label">高</span>
+        </div>
+      </div>
+
+      <!-- 音量設定 -->
+      <div class="setting-group">
+        <div class="setting-header">
+          <label for="volume">音量</label>
+          <span class="value-display" id="volume-value">100%</span>
+        </div>
+        <div class="slider-container">
+          <span class="slider-label">小</span>
+          <input
+            type="range"
+            id="volume"
+            min="0.5"
+            max="1.0"
+            step="0.05"
+            value="1.0"
+            class="slider"
+          >
+          <span class="slider-label">大</span>
+        </div>
+      </div>
+
+      <!-- 重設按鈕 -->
+      <button id="reset-btn" class="reset-btn">重設為預設值</button>
+
+      <!-- 使用說明 -->
+      <div class="info-box">
+        <h3>📖 使用方法</h3>
+        <ol>
+          <li>在任何網頁上選取文字</li>
+          <li>按右鍵選擇「用美式英語朗讀」或「用英式英語朗讀」</li>
+          <li>使用浮動控制條暫停、繼續或取消朗讀</li>
+        </ol>
+      </div>
+    </main>
+
+    <footer>
+      <p>v1.0.0 | 設定會自動儲存並同步</p>
+    </footer>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
