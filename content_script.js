@@ -8,6 +8,8 @@ let controlBar = null;
 let textSegments = [];
 let currentSegmentIndex = 0;
 let currentVoiceType = '';
+let highlightedRange = null; // 儲存被高亮的範圍
+let savedSelectionRect = null; // 儲存選取範圍的位置，用於控制條定位
 let settings = {
   rate: 1.0,    // 語速
   pitch: 1.0,   // 音高
@@ -49,6 +51,12 @@ async function handleSpeak(text, voiceType) {
 
   // 儲存當前語音類型
   currentVoiceType = voiceType;
+
+  // 儲存選取範圍的位置（在清除選取之前）
+  saveSelectionPosition();
+
+  // 將選取的文字加上淡紫色高亮
+  addHighlight();
 
   // 將長文本分段（每段最多 300 字元）
   textSegments = splitTextIntoSegments(text, 300);
@@ -228,15 +236,28 @@ function showControlBar(voiceType) {
   });
 }
 
-// 定位控制條（智慧定位，避免擋到選取文字）
-function positionControlBar() {
-  if (!controlBar) return;
-
+// 儲存選取範圍的位置
+function saveSelectionPosition() {
   const selection = window.getSelection();
   if (!selection.rangeCount) return;
 
   const range = selection.getRangeAt(0);
-  const rect = range.getBoundingClientRect();
+  savedSelectionRect = range.getBoundingClientRect();
+}
+
+// 定位控制條（智慧定位，避免擋到選取文字）
+function positionControlBar() {
+  if (!controlBar) return;
+
+  // 優先使用儲存的位置，如果沒有才嘗試從選取取得
+  let rect = savedSelectionRect;
+
+  if (!rect) {
+    const selection = window.getSelection();
+    if (!selection.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    rect = range.getBoundingClientRect();
+  }
 
   // 取得控制條的實際高度
   const controlBarHeight = controlBar.offsetHeight || 50;
@@ -276,6 +297,84 @@ function positionControlBar() {
   console.log('最終位置:', { top, left });
 }
 
+// 加入淡紫色高亮到選取的文字
+function addHighlight() {
+  const selection = window.getSelection();
+  if (!selection.rangeCount) return;
+
+  try {
+    const range = selection.getRangeAt(0);
+
+    // 建立高亮用的 span 元素
+    const highlightSpan = document.createElement('span');
+    highlightSpan.className = 'tts-highlight';
+    highlightSpan.setAttribute('data-tts-highlight', 'true');
+
+    // 將選取的內容包裹在 span 中
+    range.surroundContents(highlightSpan);
+
+    // 儲存高亮的元素以便之後移除
+    highlightedRange = highlightSpan;
+
+    // 清除選取（避免藍色和紫色同時顯示）
+    selection.removeAllRanges();
+
+  } catch (error) {
+    // 如果選取範圍跨越多個元素，surroundContents 會失敗
+    // 這種情況下使用更複雜的方法
+    console.log('選取範圍較複雜，使用替代方法');
+    addHighlightComplex();
+  }
+}
+
+// 處理複雜選取範圍的高亮（跨越多個元素）
+function addHighlightComplex() {
+  const selection = window.getSelection();
+  if (!selection.rangeCount) return;
+
+  try {
+    const range = selection.getRangeAt(0);
+    const fragment = range.extractContents();
+
+    const highlightSpan = document.createElement('span');
+    highlightSpan.className = 'tts-highlight';
+    highlightSpan.setAttribute('data-tts-highlight', 'true');
+    highlightSpan.appendChild(fragment);
+
+    range.insertNode(highlightSpan);
+
+    highlightedRange = highlightSpan;
+    selection.removeAllRanges();
+
+  } catch (error) {
+    console.error('無法加入高亮:', error);
+  }
+}
+
+// 移除高亮
+function removeHighlight() {
+  if (!highlightedRange) return;
+
+  try {
+    // 找到所有高亮元素
+    const highlights = document.querySelectorAll('[data-tts-highlight="true"]');
+
+    highlights.forEach(highlight => {
+      // 將高亮元素的內容移到父元素，然後移除高亮元素
+      const parent = highlight.parentNode;
+      while (highlight.firstChild) {
+        parent.insertBefore(highlight.firstChild, highlight);
+      }
+      parent.removeChild(highlight);
+    });
+
+    highlightedRange = null;
+
+  } catch (error) {
+    console.error('移除高亮時發生錯誤:', error);
+  }
+}
+
 // 切換暫停/繼續
 function togglePause() {
   if (!currentUtterance) return;
@@ -312,6 +411,12 @@ function stopSpeaking() {
   isPaused = false;
   textSegments = [];
   currentSegmentIndex = 0;
+
+  // 移除高亮
+  removeHighlight();
+
+  // 清除儲存的位置
+  savedSelectionRect = null;
 
   // 移除控制條
   if (controlBar) {

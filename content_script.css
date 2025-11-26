@@ -1,5 +1,13 @@
 /* Content Script CSS - 控制條樣式 */
 
+/* 朗讀時的文字高亮樣式 - 淡紫色 */
+.tts-highlight {
+  background: rgba(102, 126, 234, 0.25) !important; /* 淡紫色，25% 透明度 */
+  color: inherit !important;
+  border-radius: 3px;
+  transition: background 0.3s ease;
+}
+
 #tts-control-bar {
   position: absolute;
   z-index: 2147483647; /* 最大 z-index，確保在最上層 */
