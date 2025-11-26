@@ -10,6 +10,10 @@ let currentSegmentIndex = 0;
 let currentVoiceType = '';
 let highlightedRange = null; // 儲存被高亮的範圍
 let savedSelectionRect = null; // 儲存選取範圍的位置，用於控制條定位
+let floatingToolbar = null; // 浮動工具列元素
+let selectionTimeout = null; // 選取延遲計時器
+let enableFloatingToolbar = true; // 是否啟用浮動工具列（預設啟用）
+let savedTextSegments = []; // 儲存預先提取的文字片段
 let settings = {
   rate: 1.0,    // 語速
   pitch: 1.0,   // 音高
@@ -19,10 +23,15 @@ let settings = {
 // 從 storage 載入設定
 function loadSettings() {
   return new Promise((resolve) => {
-    chrome.storage.sync.get(['rate', 'pitch', 'volume'], (result) => {
+    chrome.storage.sync.get(['rate', 'pitch', 'volume', 'enableFloatingToolbar'], (result) => {
       if (result.rate !== undefined) settings.rate = result.rate;
       if (result.pitch !== undefined) settings.pitch = result.pitch;
       if (result.volume !== undefined) settings.volume = result.volume;
+      if (result.enableFloatingToolbar !== undefined) {
+        enableFloatingToolbar = result.enableFloatingToolbar;
+      } else {
+        enableFloatingToolbar = true; // 預設啟用
+      }
       resolve();
     });
   });
@@ -110,6 +119,9 @@ function extractTextFromSelection() {
 
 // 處理朗讀請求
 async function handleSpeak(voiceType) {
+  // 隱藏浮動工具列（如果存在）
+  hideFloatingToolbar();
+
   // 檢查瀏覽器是否支援 Web Speech API
   if (!synth) {
     alert('很抱歉，您的瀏覽器不支援語音朗讀功能。\n請使用 Chrome、Edge 或其他支援 Web Speech API 的瀏覽器。');
@@ -152,6 +164,49 @@ async function handleSpeak(voiceType) {
     }
   }
 
+  currentSegmentIndex = 0;
+
+  // 顯示控制條
+  showControlBar(voiceType);
+
+  // 開始朗讀第一段
+  speakSegment(currentSegmentIndex);
+}
+
+// 處理朗讀請求（使用預先提取的文字片段）
+async function handleSpeakWithSegments(voiceType, preExtractedSegments) {
+  // 隱藏浮動工具列（如果存在）
+  hideFloatingToolbar();
+
+  // 檢查瀏覽器是否支援 Web Speech API
+  if (!synth) {
+    alert('很抱歉，您的瀏覽器不支援語音朗讀功能。\n請使用 Chrome、Edge 或其他支援 Web Speech API 的瀏覽器。');
+    return;
+  }
+
+  // 如果正在朗讀，先停止
+  stopSpeaking();
+
+  // 載入最新設定
+  await loadSettings();
+
+  // 儲存當前語音類型
+  currentVoiceType = voiceType;
+
+  // 儲存選取範圍的位置（在清除選取之前）
+  saveSelectionPosition();
+
+  // 將選取的文字加上淡紫色高亮（這會清除選取）
+  addHighlight();
+
+  // 檢查是否有文字
+  if (preExtractedSegments.length === 0) {
+    alert('請先選取要朗讀的文字');
+    return;
+  }
+
+  // 直接使用預先提取的文字片段
+  textSegments = preExtractedSegments;
   currentSegmentIndex = 0;
 
   // 顯示控制條
@@ -643,6 +698,9 @@ function stopSpeaking() {
     controlBar.remove();
     controlBar = null;
   }
+
+  // 確保浮動工具列被移除
+  hideFloatingToolbar();
 }
 
 // 當語音清單載入完成時的處理
@@ -654,6 +712,193 @@ if (synth) {
     });
   }
 }
+
+// ==================== 浮動工具列功能 ====================
+
+// 處理滑鼠放開事件
+function handleMouseUp(event) {
+  // 如果功能未啟用，直接返回
+  if (!enableFloatingToolbar) {
+    return;
+  }
+
+  // 清除之前的延遲計時器
+  if (selectionTimeout) {
+    clearTimeout(selectionTimeout);
+    selectionTimeout = null;
+  }
+
+  // 延遲 300ms 顯示工具列
+  selectionTimeout = setTimeout(() => {
+    const selection = window.getSelection();
+    const selectedText = selection.toString().trim();
+
+    // 如果有選取文字，顯示浮動工具列
+    if (selectedText.length > 0) {
+      showFloatingToolbar(selection);
+    } else {
+      hideFloatingToolbar();
+    }
+  }, 300);
+}
+
+// 處理選取變更事件
+function handleSelectionChange() {
+  // 如果功能未啟用，直接返回
+  if (!enableFloatingToolbar) {
+    return;
+  }
+
+  // 如果正在等待顯示工具列，取消計時器
+  if (selectionTimeout) {
+    clearTimeout(selectionTimeout);
+    selectionTimeout = null;
+  }
+
+  // 檢查是否還有選取
+  const selection = window.getSelection();
+  const selectedText = selection.toString().trim();
+
+  // 如果沒有選取文字，隱藏工具列
+  if (selectedText.length === 0) {
+    hideFloatingToolbar();
+  }
+}
+
+// 顯示浮動工具列
+function showFloatingToolbar(selection) {
+  // 如果正在朗讀，不顯示工具列
+  if (currentUtterance) {
+    return;
+  }
+
+  // 如果已存在工具列，先移除
+  hideFloatingToolbar();
+
+  // *** 關鍵：先提取文字並儲存，避免點擊按鈕時選取已被清除 ***
+  const initialSegments = extractTextFromSelection();
+
+  // 如果沒有文字，不顯示工具列
+  if (initialSegments.length === 0) {
+    return;
+  }
+
+  // 對每個段落檢查長度，如果太長則進一步分割
+  savedTextSegments = [];
+  for (const segment of initialSegments) {
+    if (segment.length <= 300) {
+      savedTextSegments.push(segment);
+    } else {
+      const subSegments = splitLongLine(segment, 300);
+      savedTextSegments.push(...subSegments);
+    }
+  }
+
+  // 取得選取範圍的位置
+  const range = selection.getRangeAt(0);
+  const rect = range.getBoundingClientRect();
+
+  // 建立浮動工具列元素
+  floatingToolbar = document.createElement('div');
+  floatingToolbar.id = 'tts-floating-toolbar';
+  floatingToolbar.className = 'tts-floating-toolbar';
+  floatingToolbar.innerHTML = `
+    <button class="tts-floating-btn tts-us-btn" data-voice="en-US" title="美式英語朗讀">
+      <span class="tts-flag">🇺🇸</span>
+      <span class="tts-label">US</span>
+    </button>
+    <button class="tts-floating-btn tts-uk-btn" data-voice="en-GB" title="英式英語朗讀">
+      <span class="tts-flag">🇬🇧</span>
+      <span class="tts-label">UK</span>
+    </button>
+  `;
+
+  // 綁定按鈕點擊事件 - 使用儲存的文字片段
+  const usBtn = floatingToolbar.querySelector('.tts-us-btn');
+  const ukBtn = floatingToolbar.querySelector('.tts-uk-btn');
+
+  usBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    handleSpeakWithSegments('en-US', savedTextSegments);
+  });
+
+  ukBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    handleSpeakWithSegments('en-GB', savedTextSegments);
+  });
+
+  // 加入到頁面
+  document.body.appendChild(floatingToolbar);
+
+  // 等待下一個渲染幀，確保工具列已經渲染後再定位
+  requestAnimationFrame(() => {
+    positionFloatingToolbar(rect);
+  });
+}
+
+// 定位浮動工具列
+function positionFloatingToolbar(rect) {
+  if (!floatingToolbar) return;
+
+  // 取得工具列的實際高度
+  const toolbarHeight = floatingToolbar.offsetHeight || 50;
+  const margin = 8;
+
+  // 計算水平位置（置中）
+  const left = rect.left + window.scrollX + (rect.width / 2);
+
+  // 計算垂直位置：優先顯示在選取文字上方
+  let top;
+  const spaceAbove = rect.top;
+  const spaceBelow = window.innerHeight - rect.bottom;
+
+  // 優先顯示在上方（與控制條的下方相反，避免重疊）
+  if (spaceAbove >= toolbarHeight + margin || spaceAbove >= spaceBelow) {
+    // 上方有足夠空間，顯示在上方
+    top = rect.top + window.scrollY - toolbarHeight - margin;
+  } else {
+    // 上方空間不足，顯示在下方
+    top = rect.bottom + window.scrollY + margin;
+  }
+
+  floatingToolbar.style.top = `${top}px`;
+  floatingToolbar.style.left = `${left}px`;
+}
+
+// 隱藏浮動工具列
+function hideFloatingToolbar() {
+  if (floatingToolbar) {
+    floatingToolbar.remove();
+    floatingToolbar = null;
+  }
+  // 清空儲存的文字片段
+  savedTextSegments = [];
+}
+
+// 監聽 storage 變更事件，即時更新設定
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === 'sync') {
+    // 更新語速、音高、音量
+    if (changes.rate) settings.rate = changes.rate.newValue;
+    if (changes.pitch) settings.pitch = changes.pitch.newValue;
+    if (changes.volume) settings.volume = changes.volume.newValue;
+
+    // 更新浮動工具列開關狀態
+    if (changes.enableFloatingToolbar) {
+      enableFloatingToolbar = changes.enableFloatingToolbar.newValue;
+      console.log(`浮動工具列已${enableFloatingToolbar ? '啟用' : '停用'}`);
+
+      // 如果被關閉，立即隱藏工具列
+      if (!enableFloatingToolbar) {
+        hideFloatingToolbar();
+      }
+    }
+  }
+});
+
+// 監聽滑鼠放開和選取變更事件
+document.addEventListener('mouseup', handleMouseUp);
+document.addEventListener('selectionchange', handleSelectionChange);
 
 // 初始化：載入設定
 loadSettings();

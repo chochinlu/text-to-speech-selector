@@ -8,17 +8,19 @@ const rateValue = document.getElementById('rate-value');
 const pitchValue = document.getElementById('pitch-value');
 const volumeValue = document.getElementById('volume-value');
 const resetBtn = document.getElementById('reset-btn');
+const floatingToolbarToggle = document.getElementById('floating-toolbar-toggle');
 
 // 預設值
 const DEFAULT_SETTINGS = {
   rate: 1.0,
   pitch: 1.0,
-  volume: 1.0
+  volume: 1.0,
+  enableFloatingToolbar: true
 };
 
 // 載入已儲存的設定
 function loadSettings() {
-  chrome.storage.sync.get(['rate', 'pitch', 'volume'], (result) => {
+  chrome.storage.sync.get(['rate', 'pitch', 'volume', 'enableFloatingToolbar'], (result) => {
     // 語速
     if (result.rate !== undefined) {
       rateSlider.value = result.rate;
@@ -35,6 +37,13 @@ function loadSettings() {
     if (result.volume !== undefined) {
       volumeSlider.value = result.volume;
       updateVolumeDisplay(result.volume);
+    }
+
+    // 浮動工具列
+    if (result.enableFloatingToolbar !== undefined) {
+      floatingToolbarToggle.checked = result.enableFloatingToolbar;
+    } else {
+      floatingToolbarToggle.checked = true; // 預設啟用
     }
   });
 }
@@ -57,8 +66,25 @@ function updateVolumeDisplay(value) {
 
 // 儲存設定
 function saveSetting(key, value) {
-  chrome.storage.sync.set({ [key]: parseFloat(value) }, () => {
-    console.log(`已儲存 ${key}: ${value}`);
+  // 根據值的類型決定如何處理
+  let savedValue;
+
+  if (typeof value === 'boolean') {
+    // 布林值直接儲存
+    savedValue = value;
+  } else if (typeof value === 'number') {
+    // 數值直接儲存
+    savedValue = value;
+  } else if (typeof value === 'string') {
+    // 字串嘗試轉換為數值（用於滑桿的字串值）
+    savedValue = parseFloat(value);
+  } else {
+    // 其他類型直接儲存
+    savedValue = value;
+  }
+
+  chrome.storage.sync.set({ [key]: savedValue }, () => {
+    console.log(`已儲存 ${key}:`, savedValue);
   });
 }
 
@@ -108,6 +134,13 @@ resetBtn.addEventListener('click', () => {
       resetBtn.style.background = '';
     }, 1500);
   });
+});
+
+// 監聽浮動工具列開關變化
+floatingToolbarToggle.addEventListener('change', (e) => {
+  const enabled = e.target.checked;
+  saveSetting('enableFloatingToolbar', enabled);
+  console.log(`浮動工具列已${enabled ? '啟用' : '停用'}`);
 });
 
 // 頁面載入時載入設定
