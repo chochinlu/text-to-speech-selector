@@ -31,12 +31,85 @@ function loadSettings() {
 // 監聽來自 background script 的訊息
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.action === 'speak') {
-    handleSpeak(message.text, message.voiceType);
+    handleSpeak(message.voiceType);
   }
 });
 
+// 從選取範圍中提取文字，並根據 HTML 結構智慧分段
+function extractTextFromSelection() {
+  const selection = window.getSelection();
+  if (!selection.rangeCount) {
+    return [];
+  }
+
+  const range = selection.getRangeAt(0);
+  const container = range.cloneContents(); // 複製選取的內容
+
+  // 將 DOM 結構轉換為分段的文字陣列
+  const segments = [];
+
+  // 遞迴遍歷節點並提取文字
+  function traverseNode(node, currentText = '') {
+    // 如果是文字節點，直接加入文字
+    if (node.nodeType === Node.TEXT_NODE) {
+      return currentText + node.textContent;
+    }
+
+    // 如果是元素節點，檢查是否需要分段
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const tagName = node.tagName.toLowerCase();
+
+      // 這些元素之前需要結束當前段落
+      const blockElements = ['p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'article', 'section'];
+      const isBlockStart = blockElements.includes(tagName);
+
+      // 如果是塊級元素且當前有累積的文字，先儲存當前段落
+      if (isBlockStart && currentText.trim()) {
+        segments.push(currentText.trim());
+        currentText = '';
+      }
+
+      // 處理 <br> 標籤（換行）
+      if (tagName === 'br') {
+        if (currentText.trim()) {
+          segments.push(currentText.trim());
+          currentText = '';
+        }
+        return currentText;
+      }
+
+      // 遞迴處理子節點
+      for (const child of node.childNodes) {
+        currentText = traverseNode(child, currentText);
+      }
+
+      // 這些元素之後需要結束段落
+      if (isBlockStart && currentText.trim()) {
+        segments.push(currentText.trim());
+        currentText = '';
+      }
+    }
+
+    return currentText;
+  }
+
+  // 開始遍歷
+  let remainingText = '';
+  for (const child of container.childNodes) {
+    remainingText = traverseNode(child, remainingText);
+  }
+
+  // 如果還有剩餘的文字，加入最後一段
+  if (remainingText.trim()) {
+    segments.push(remainingText.trim());
+  }
+
+  // 過濾掉空段落
+  return segments.filter(seg => seg.length > 0);
+}
+
 // 處理朗讀請求
-async function handleSpeak(text, voiceType) {
+async function handleSpeak(voiceType) {
   // 檢查瀏覽器是否支援 Web Speech API
   if (!synth) {
     alert('很抱歉，您的瀏覽器不支援語音朗讀功能。\n請使用 Chrome、Edge 或其他支援 Web Speech API 的瀏覽器。');
@@ -52,14 +125,33 @@ async function handleSpeak(text, voiceType) {
   // 儲存當前語音類型
   currentVoiceType = voiceType;
 
+  // 先從 DOM 中提取文字並根據 HTML 結構智慧分段（必須在清除選取之前）
+  const initialSegments = extractTextFromSelection();
+
   // 儲存選取範圍的位置（在清除選取之前）
   saveSelectionPosition();
 
-  // 將選取的文字加上淡紫色高亮
+  // 將選取的文字加上淡紫色高亮（這會清除選取）
   addHighlight();
 
-  // 將長文本分段（每段最多 300 字元）
-  textSegments = splitTextIntoSegments(text, 300);
+  // 檢查是否有文字
+  if (initialSegments.length === 0) {
+    alert('請先選取要朗讀的文字');
+    return;
+  }
+
+  // 對每個段落檢查長度，如果太長則進一步分割
+  textSegments = [];
+  for (const segment of initialSegments) {
+    if (segment.length <= 300) {
+      textSegments.push(segment);
+    } else {
+      // 如果段落太長，用標點符號分割
+      const subSegments = splitLongLine(segment, 300);
+      textSegments.push(...subSegments);
+    }
+  }
+
   currentSegmentIndex = 0;
 
   // 顯示控制條
@@ -71,6 +163,34 @@ async function handleSpeak(text, voiceType) {
 
 // 將文本分段
 function splitTextIntoSegments(text, maxLength) {
+  const segments = [];
+
+  // 先按換行符號分段（處理條列項目、段落等）
+  const lines = text.split('\n');
+
+  for (const line of lines) {
+    const trimmedLine = line.trim();
+
+    // 跳過空行
+    if (!trimmedLine) {
+      continue;
+    }
+
+    // 如果這一行不超過最大長度，直接加入
+    if (trimmedLine.length <= maxLength) {
+      segments.push(trimmedLine);
+    } else {
+      // 如果這一行太長，需要進一步分段
+      const subSegments = splitLongLine(trimmedLine, maxLength);
+      segments.push(...subSegments);
+    }
+  }
+
+  return segments;
+}
+
+// 將過長的單行文字按標點符號分段
+function splitLongLine(text, maxLength) {
   const segments = [];
   let currentPos = 0;
 
@@ -305,49 +425,144 @@ function addHighlight() {
   try {
     const range = selection.getRangeAt(0);
 
-    // 建立高亮用的 span 元素
-    const highlightSpan = document.createElement('span');
-    highlightSpan.className = 'tts-highlight';
-    highlightSpan.setAttribute('data-tts-highlight', 'true');
+    // 嘗試簡單的包裹方式
+    try {
+      // 建立高亮用的 span 元素
+      const highlightSpan = document.createElement('span');
+      highlightSpan.className = 'tts-highlight';
+      highlightSpan.setAttribute('data-tts-highlight', 'true');
 
-    // 將選取的內容包裹在 span 中
-    range.surroundContents(highlightSpan);
+      // 將選取的內容包裹在 span 中
+      range.surroundContents(highlightSpan);
 
-    // 儲存高亮的元素以便之後移除
-    highlightedRange = highlightSpan;
+      // 儲存高亮的元素以便之後移除
+      highlightedRange = highlightSpan;
 
-    // 清除選取（避免藍色和紫色同時顯示）
-    selection.removeAllRanges();
+      // 清除選取（避免藍色和紫色同時顯示）
+      selection.removeAllRanges();
 
-  } catch (error) {
-    // 如果選取範圍跨越多個元素，surroundContents 會失敗
-    // 這種情況下使用更複雜的方法
-    console.log('選取範圍較複雜，使用替代方法');
-    addHighlightComplex();
-  }
-}
-
-// 處理複雜選取範圍的高亮（跨越多個元素）
-function addHighlightComplex() {
-  const selection = window.getSelection();
-  if (!selection.rangeCount) return;
-
-  try {
-    const range = selection.getRangeAt(0);
-    const fragment = range.extractContents();
-
-    const highlightSpan = document.createElement('span');
-    highlightSpan.className = 'tts-highlight';
-    highlightSpan.setAttribute('data-tts-highlight', 'true');
-    highlightSpan.appendChild(fragment);
-
-    range.insertNode(highlightSpan);
-
-    highlightedRange = highlightSpan;
-    selection.removeAllRanges();
+    } catch (error) {
+      // 如果選取範圍跨越多個元素，surroundContents 會失敗
+      // 使用遍歷文字節點的方法
+      console.log('選取範圍較複雜，使用文字節點遍歷方法');
+      addHighlightByTextNodes(range);
+      selection.removeAllRanges();
+    }
 
   } catch (error) {
     console.error('無法加入高亮:', error);
+  }
+}
+
+// 處理複雜選取範圍的高亮（遍歷文字節點，不破壞 DOM 結構）
+function addHighlightByTextNodes(range) {
+  // 收集範圍內的所有文字節點
+  const textNodes = [];
+  const walker = document.createTreeWalker(
+    range.commonAncestorContainer,
+    NodeFilter.SHOW_TEXT,
+    {
+      acceptNode: function(node) {
+        // 檢查節點是否在選取範圍內
+        const nodeRange = document.createRange();
+        nodeRange.selectNodeContents(node);
+
+        // 如果節點與選取範圍有交集，就接受它
+        if (range.compareBoundaryPoints(Range.END_TO_START, nodeRange) < 0 &&
+            range.compareBoundaryPoints(Range.START_TO_END, nodeRange) > 0) {
+          return NodeFilter.FILTER_ACCEPT;
+        }
+        return NodeFilter.FILTER_REJECT;
+      }
+    }
+  );
+
+  let node;
+  while (node = walker.nextNode()) {
+    textNodes.push(node);
+  }
+
+  // 對每個文字節點進行高亮
+  const highlightedNodes = [];
+
+  for (const textNode of textNodes) {
+    try {
+      // 計算這個文字節點中被選取的部分
+      const nodeRange = document.createRange();
+      nodeRange.selectNodeContents(textNode);
+
+      // 確定實際被選取的起始和結束位置
+      let startOffset = 0;
+      let endOffset = textNode.length;
+
+      // 如果是第一個節點，使用選取範圍的起始偏移
+      if (textNode === range.startContainer) {
+        startOffset = range.startOffset;
+      } else if (textNode.parentNode === range.startContainer) {
+        // 檢查是否在起始容器之前
+        const position = range.startContainer.compareDocumentPosition(textNode);
+        if (position & Node.DOCUMENT_POSITION_PRECEDING) {
+          continue; // 跳過在範圍之前的節點
+        }
+      }
+
+      // 如果是最後一個節點，使用選取範圍的結束偏移
+      if (textNode === range.endContainer) {
+        endOffset = range.endOffset;
+      } else if (textNode.parentNode === range.endContainer) {
+        // 檢查是否在結束容器之後
+        const position = range.endContainer.compareDocumentPosition(textNode);
+        if (position & Node.DOCUMENT_POSITION_FOLLOWING) {
+          continue; // 跳過在範圍之後的節點
+        }
+      }
+
+      // 如果整個節點都被選取
+      if (startOffset === 0 && endOffset === textNode.length) {
+        // 用 span 包裹整個文字節點
+        const highlightSpan = document.createElement('span');
+        highlightSpan.className = 'tts-highlight';
+        highlightSpan.setAttribute('data-tts-highlight', 'true');
+
+        const parent = textNode.parentNode;
+        parent.insertBefore(highlightSpan, textNode);
+        highlightSpan.appendChild(textNode);
+
+        highlightedNodes.push(highlightSpan);
+      } else {
+        // 只有部分被選取，需要分割文字節點
+        const selectedText = textNode.textContent.substring(startOffset, endOffset);
+
+        // 創建三個節點：前、中（高亮）、後
+        const beforeText = textNode.textContent.substring(0, startOffset);
+        const afterText = textNode.textContent.substring(endOffset);
+
+        const parent = textNode.parentNode;
+        const highlightSpan = document.createElement('span');
+        highlightSpan.className = 'tts-highlight';
+        highlightSpan.setAttribute('data-tts-highlight', 'true');
+        highlightSpan.textContent = selectedText;
+
+        // 替換原始節點
+        if (beforeText) {
+          parent.insertBefore(document.createTextNode(beforeText), textNode);
+        }
+        parent.insertBefore(highlightSpan, textNode);
+        if (afterText) {
+          parent.insertBefore(document.createTextNode(afterText), textNode);
+        }
+        parent.removeChild(textNode);
+
+        highlightedNodes.push(highlightSpan);
+      }
+    } catch (error) {
+      console.error('處理文字節點時發生錯誤:', error);
+    }
+  }
+
+  // 儲存所有高亮節點的引用（用於後續移除）
+  if (highlightedNodes.length > 0) {
+    highlightedRange = highlightedNodes;
   }
 }
 
@@ -362,10 +577,15 @@ function removeHighlight() {
     highlights.forEach(highlight => {
       // 將高亮元素的內容移到父元素，然後移除高亮元素
       const parent = highlight.parentNode;
+      if (!parent) return; // 如果已經被移除，跳過
+
       while (highlight.firstChild) {
         parent.insertBefore(highlight.firstChild, highlight);
       }
       parent.removeChild(highlight);
+
+      // 合併相鄰的文字節點（清理）
+      parent.normalize();
     });
 
     highlightedRange = null;

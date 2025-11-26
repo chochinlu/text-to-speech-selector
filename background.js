@@ -37,9 +37,9 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
 
   // 傳送訊息給 content script 開始朗讀
+  // 不傳文字內容，讓 content script 自己從 DOM 中提取
   chrome.tabs.sendMessage(tab.id, {
     action: 'speak',
-    text: info.selectionText,
     voiceType: voiceType
   }).catch(error => {
     console.error('無法傳送訊息給 content script:', error);
